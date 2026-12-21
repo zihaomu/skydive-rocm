@@ -18,6 +18,8 @@ weights/
 bin/
 build/
 *.gguf
+*.rad
+*.local.yaml
 *.safetensors
 *.bin
 *.onnx

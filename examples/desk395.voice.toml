@@ -2,8 +2,8 @@ version = 1
 
 [providers.qwen4]
 kind = "openai-compat"
-endpoint = "http://127.0.0.1:18240/v1"
-model = "desk-qwen4"
+endpoint = "http://127.0.0.1:18239/v1"
+model = "desk-auto"
 api_key_env = "DESK395_KEY"
 vision_max_edge = 1280
 thinking = false

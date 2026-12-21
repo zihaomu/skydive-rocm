@@ -1,22 +1,38 @@
-# skydive-rocm · 本地桌面助手实验
+# skydive-rocm · 三级推理桌面助手
 
-**方案 B 为 `rdna3.5` 默认配置**。在 Ryzen AI Max+ 395 的 Windows 11 桌面用中文指挥 DeskDive。核显 Radeon 8060S（gfx1151）在 WSL2 内通过 ROCm 运行 LiquidAI d1-2B，远端 Linux 服务器用一张 Radeon PRO W7900（gfx1100）运行 Qwen4。Windows 原生 Vulkan 为手动备选。
+在 Ryzen AI Max+ 395 上用中文指挥 DeskDive。Windows 掌管键鼠、语音打断和确认，WSL2 ROCm 上的 d1-2B 辅助判断，远端 Linux 服务器上的 Qwen4 处理日常操作和复杂规划。两档 Qwen4 使用同一套模型权重，按请求选择不同推理强度。无需 vLLM-SR。
 
 ```text
-Windows 11 · Ryzen AI Max+ 395
-  DeskDive ── 127.0.0.1:18100 ── whisper.cpp（Windows CPU，可选）
-    │
-    ├── 127.0.0.1:18202 ── WSL2 Ubuntu · llama.cpp HIP · d1-2B Q8_0
-    │                       或 Windows · llama.cpp Vulkan · 同一端口
-    │
-    └── 127.0.0.1:18240 ── SSH 隧道 ── Linux W7900 · Qwen4-35B-A3B
+Windows 11 · Ryzen AI Max+ 395                 Linux · Radeon PRO W7900
+L0  DeskDive / VAD / Esc / 人工确认
+    ├── Whisper CPU :18100（可选）
+    ├── L1 d1-2B :18202（WSL2 HIP 或 Windows Vulkan）
+    └── 本地路由器 desk-auto ────── SSH ────── L2 fast :18240 · 思考关闭
+            └─ 模糊指令询问 L1               L3 deep :18241 · high
+                                             --shared 时两档共用 :18240
 ```
 
-Windows 负责截图、执行、接管和语音起始检测。本地规则与操作系统优先判断，需要时由 d1 辅助判断指令是否面向助手、操作前后画面变化是否符合预期。Qwen4 直接接收截图和指令并返回工具调用。
+| 部署方式 | Linux 端 | Windows 端参数 |
+| --- | --- | --- |
+| **已有 2×W7900D、Radiance 和 DFlash2 权重，建议从这里开始** | [启动一个 TP2 实例](docs/radiance.md)，每次请求单独设置思考模式 | `--shared` |
+| 两组独立推理资源，默认 | 两个 llama.cpp 单卡实例，或两个 Radiance TP2 实例 | 无 |
+| 旧版单实例对照 | 只启动 fast | `--single`，直连 fast，跳过路由器 |
 
-这个独立实验使用 DeskDive v0.4.1，与 OpenAI Skydive 客户端相互独立。首轮先测单屏、单用户、单卡。默认只预演，可选逐步确认。语音模式使用本地转写，暂不包含连续视频和双向音频流。打断后能否正确改写任务需单独验收。
+**已有环境的最短路径**　更新远端 `desk395.py` 后，按 [Radiance 部署说明](docs/radiance.md) 启动一个 TP2 实例，保持本地 d1 服务运行。下面的预演不启用麦克风。启用语音前先启动 Whisper，并给 `run` 加上 `--voice`。
 
-**已验证**　Windows 与 WSL2 的离线测试，以及 Windows 启动 WSL2、经 localhost 调用模拟 SystemOne 服务。**待验证**　395 真实核显推理、远端 W7900 联调、语音打断与操作延迟。
+```powershell
+git switch rdna3.5
+git pull --ff-only
+py -3 -B -m unittest -q
+py -3 desk395.py probe w7900 --shared --rounds 3 --trace
+py -3 report.py
+py -3 desk395.py doctor w7900 --shared
+py -3 desk395.py run w7900 --shared --trace
+```
+
+简单指令直达 L2，复杂规划直达 L3，其他指令由本地 d1 辅助分档。一次失败可升级，成功后回 L2。连续失败或结果未确认时返回核对提示。详见 [调度规则与测试](docs/routing.md) 和 [实测性能基线](docs/radiance.md#长上下文基线)。
+
+这个独立实验使用 DeskDive v0.4.1，与 OpenAI Skydive 客户端相互独立。默认仅预演，可选逐步确认。**预演也会把截图和指令发往自己的 SSH 主机**。语音模式使用本地转写，未启用连续视频或双向音频流。Windows 与 WSL2 的模拟测试、官方 Windows 客户端的配置解析和路由器连通性已验证。真实 395 核显、W7900 多模态推理和语音打断仍待联调。
 
 ## 1 · 在 395 上取代码
 
@@ -63,7 +79,7 @@ py -3 desk395.py d1 --backend vulkan
 
 ## 3 · 准备远端 W7900
 
-Linux 服务器建议使用 Ubuntu 24.04 和匹配的 ROCm。先在 Windows 确认 SSH 主机指纹，设好别名 `w7900`。服务器只需启动脚本和 HIP 版 llama-server，无需 DeskDive 或 GitHub 令牌。仓库不含权重或二进制文件，首次通过 Hugging Face 获取权重或事先准备本地文件。
+Linux 服务器建议使用 Ubuntu 24.04 和匹配的 ROCm。先在 Windows 确认 SSH 主机指纹，设好别名 `w7900`。服务器只需启动脚本和选定的推理引擎，无需 DeskDive 或 GitHub 令牌。仓库不含权重或二进制文件，llama.cpp 可通过 Hugging Face 获取权重，Radiance 请先准备本地 `.rad` 文件。
 
 首次复制到服务器时，在 PowerShell 中运行以下命令。若目录已存在，请先检查远端文件再决定如何更新。
 
@@ -72,17 +88,20 @@ ssh w7900 "python3 --version && mkdir -m 700 ~/skydive-rocm"
 if ($LASTEXITCODE -eq 0) { scp .\desk395.py .\scripts\build-hip.sh w7900:skydive-rocm/ }
 ```
 
-W7900 使用支持 Qwen4 多模态的 HIP 构建。已有可用的 `llama-server` 可加入 PATH 或通过 `qwen --server /完整路径/llama-server` 指定。若要自行构建，请先安装 ROCm 开发包、Git、CMake、C++ 编译工具和 OpenSSL 开发库，进入远端目录后运行 `bash build-hip.sh gfx1100`，将脚本打印的完整路径传给 `--server`。WSL 核显与服务器的编译目标不同。
+已有旧版远端脚本时，先备份远端改动，在本地执行 `scp .\desk395.py w7900:skydive-rocm/`。服务器不需要 `gateway.py` 或 `routing.py`。
+
+使用 Radiance 时直接跳到 [TP2 部署](docs/radiance.md)。下面是 llama.cpp 路径。W7900 使用支持 Qwen4 多模态的 HIP 构建。已有可用的 `llama-server` 可加入 PATH 或通过 `qwen --server /完整路径/llama-server` 指定。若要自行构建，请先安装 ROCm 开发包、Git、CMake、C++ 编译工具和 OpenSSL 开发库，进入远端目录后运行 `bash build-hip.sh gfx1100`，将脚本打印的完整路径传给 `--server`。WSL 核显与服务器的编译目标不同。
 
 ### Linux 服务器
 
-在服务器的 `~/skydive-rocm` 目录中运行。
+在服务器的 `~/skydive-rocm` 目录，分别打开两个终端运行。首次下载时先等第一个实例就绪。使用 `--single` 只需第一条。
 
 ```bash
-python3 desk395.py qwen --gpu 0
+python3 desk395.py qwen --tier fast --gpu 0
+python3 desk395.py qwen --tier deep --gpu 1
 ```
 
-保持进程运行。脚本设置 HIP_VISIBLE_DEVICES，启用 Jinja，关闭长推理，单槽、16K 上下文，监听 127.0.0.1 的 18240 端口。密钥首次生成在服务器的 `~/.local/share/desk395/qwen.key`，文件只允许当前用户访问。无需公开模型端口。换卡时先关闭已有的此服务。
+每个进程独立设置 HIP_VISIBLE_DEVICES、Jinja、单槽、16K 上下文。fast 关闭思考，deep 使用 high 和 2048 token 的思考预算。只监听 127.0.0.1 的 18240 和 18241 端口。密钥首次生成在服务器的 `~/.local/share/desk395/qwen.key`，仅当前用户可读写。无需公开模型端口。换卡时先关闭对应服务。
 
 [主模型](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-Q4_K_M) 两个分片合计约 35.2 GB，另需[视觉投影文件](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main)，F16 约 0.9 GB。文件体积不等于运行显存，留出缓存与计算空间。启动日志应显示已载入视觉模块。若自动下载、量化选择或投影文件识别失败，将两个分片放在同一目录并明确指定第一个分片和投影文件。
 
@@ -105,23 +124,24 @@ whisper-server -m .\ggml-small.bin --host 127.0.0.1 --port 18100 --inference-pat
 
 ### Windows 前端联调
 
-保持本地 d1 和远端 Qwen4 运行。语音模式还需启动上述 Windows Whisper。请从本地磁盘打开 [练习页](practice.html)。
+保持本地 d1 和远端 Qwen4 运行。语音模式还需启动上述 Windows Whisper。请从本地磁盘打开 [练习页](practice.html)。以下示例针对双实例。使用 Radiance 单个 TP2 实例时，给 `probe`、`doctor`、`run` 分别加 `--shared`。
 
 ```powershell
 py -3 desk395.py config --voice
-py -3 desk395.py probe w7900 --rounds 3 --voice
+py -3 desk395.py probe w7900 --rounds 3 --voice --trace
+py -3 report.py
 py -3 desk395.py doctor w7900 --voice
-py -3 desk395.py run w7900 --voice
+py -3 desk395.py run w7900 --voice --trace
 ```
 
-- `config` 只输出 TOML。d1 必须显式写 `protocol = "systemone"`。在 v0.4.1 使用同一 llama.cpp 提供者作为 decide 和 verify，先走本地判定和系统验证，只有需要时才补充模型判断。[协议选择与验证策略](https://github.com/lymvista/DeskDive/blob/v0.4.1/src/models/catalog.rs)和[语音判断逻辑](https://github.com/lymvista/DeskDive/blob/v0.4.1/src/models/decider/composite.rs)可用于排查。
-- `probe` 全程不截图、不录音、不执行点击。每轮 d1 测两句中文和两组前后画面。Qwen4 测四个位置的蓝色目标，要求流式返回一次 click，坐标按屏幕宽高分别归一化至 0 到 1。任一分项失误退出码为 2。d1 的 0.5 分界只用于此测试。语音仅检查服务健康。单项耗时含传输和读取完整响应，不代表声控打断耗时。先预热再重复测试。
-- `doctor` 用临时配置检查 DeskDive。查看两个模型服务日志，确认响应的模型及协议正确。若 Qwen4 输出思考文本、没有工具调用或看不到图片，先检查模型模板、量化分片、mmproj 和 llama.cpp 版本。若 d1 返回 404 或类型错误，检查 `/v1/systemone` 及 `answers.*.noul`。
+- `config` 输出 TOML 预览，18239 是示例端口。运行时网关由启动器在回环地址分配临时端口和独立会话令牌，随会话退出。d1 使用 `protocol = "systemone"`。[协议策略](https://github.com/lymvista/DeskDive/blob/v0.4.1/src/models/catalog.rs)和[语音判断逻辑](https://github.com/lymvista/DeskDive/blob/v0.4.1/src/models/decider/composite.rs)可用于排查。
+- `probe` 不截图、不录音、不执行点击。先询问 d1 一次规划难度，只做诊断。每轮 d1 测两句中文和两组前后画面。L2 测四个位置的蓝色目标，L3 另测一次定位，要求流式返回一次 click，坐标归一化至 0 到 1。`--single` 跳过难度诊断与 L3。定位或分类失误退出码为 2。语音仅检查服务健康。先预热再重复测试。
+- `doctor` 用临时配置检查 DeskDive。查看各模型服务日志，确认响应的模型及协议正确。若 L2 意外开启思考、没有工具调用或看不到图片，先检查模型模板和视觉模块。若 d1 返回 404 或类型错误，检查 `/v1/systemone` 及 `answers.*.noul`。
 - `run` 默认预演。即使预演，当前屏幕和指令也会通过 SSH 发往你的 W7900 主机。原始语音交本机 Whisper，转录后的指令可能发往 W7900。测试前关闭敏感窗口。SSH 隧道跟随每次命令开启、关闭。会话中如需人工接管，按一次 Esc 暂停，快速连按两次 Esc 终止。已送入系统的点击无法靠中断撤回。
 
 ## 三项真机验收
 
-确认预演与两个后端的日志无误后，用浏览器打开本包的 `practice.html`。页面只更新本地状态，无真实发送能力。执行下列命令开始逐步确认模式，不要批准任何超出练习页的动作。
+确认预演与各后端日志无误后，用浏览器打开本包的 `practice.html`。页面只更新本地状态，无真实发送能力。执行下列命令开始逐步确认模式，单个 TP2 实例仍需加 `--shared`。不要批准任何超出练习页的动作。
 
 ```powershell
 py -3 desk395.py run w7900 --voice --confirm
@@ -142,7 +162,7 @@ py -3 desk395.py run w7900 --voice --confirm
 | 检查 | 目标 | 当前状态 |
 | --- | --- | --- |
 | 离线测试 | 配置、启动参数、模拟响应和坐标检查全部通过 | 已通过 |
-| 真机双模型 | 预热后连续三轮，d1 与 Qwen4 各 12 次判断或定位 | 待测 |
+| 真机三级联调 | 预热后连续三轮，d1 12 次判断、L2 12 次定位、L3 3 次定位 | 待测 |
 | 语音打断 | 开口到旧操作暂停，小于 150 ms | 待测 |
 | 首个动作 | 说完到首次动作建议，小于 1.5 秒 | 待测 |
 | 简单任务 | 记录尝试数、成功数，目标成功率超过 90% | 待测 |
@@ -151,4 +171,4 @@ py -3 desk395.py run w7900 --voice --confirm
 
 ## 离线测试
 
-执行 `py -3 -B -m unittest -v` 或 `python3 -B -m unittest -v` 可复跑离线单元测试。它们使用模拟响应，检查脚本逻辑。未在 395、W7900 和实际 DeskDive 进程上完成端到端测试。
+执行 `py -3 -B -m unittest -v` 或 `python3 -B -m unittest -v` 可复跑离线测试。模拟模型绑定临时回环端口，覆盖 SSE、断开、路由、令牌隔离和共享 TP2。仅 Linux 跑 POSIX 密钥权限测试。没有真实桌面动作或模型推理。
