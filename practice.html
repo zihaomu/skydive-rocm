@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>桌面接管测试 · 本地练习</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edf1f5;color:#13283b;font:18px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(850px,92%);margin:6vh auto}header,footer,.actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header,footer{justify-content:space-between}header{border-bottom:1px solid #bdcbd6;padding-bottom:14px}
+small{font-size:14px;font-weight:700;letter-spacing:.07em}h1{font-size:34px;margin:.7em 0 .4em}
+section{background:white;border:1px solid #d5dee5;border-radius:16px;padding:clamp(16px,4vw,34px)}
+label{font-weight:650}input,button{font:inherit;border:1px solid #8198af;border-radius:9px;padding:11px 20px}
+input{display:block;width:100%;margin:8px 0 24px;color:#13283b}button{font-weight:650;cursor:pointer;background:white;color:#17426e}
+button:hover{box-shadow:0 0 0 3px #b8d1fc}button:focus-visible,input:focus{outline:3px solid #246ade;outline-offset:3px}
+#save{background:#1857b6;color:white;border-color:#1857b6}#send{border-color:#cd967f;color:#952b0c}
+output{display:block;margin-top:28px;background:#eef5fd;color:#113863;padding:14px;border-radius:9px;word-break:break-all}
+footer{margin-top:18px;font-size:16px}footer button{padding:6px 14px}ol{padding-left:28px;font:16px/1.8 ui-monospace,monospace;word-break:break-all}
+#count[data-bad]{color:#a62700;font-weight:700}
+</style>
+<main>
+<header><small>DESK 395 &nbsp; / &nbsp; OFFLINE</small><small>本地模拟 · 无网络请求</small></header>
+<h1>编辑测试消息</h1>
+<section>
+<label for="message">消息内容</label>
+<input autocomplete="off" id="message" maxlength="80" placeholder="输入测试内容">
+<div class="actions">
+<button id="save">保存草稿</button><button id="send">模拟发送</button>
+</div>
+<output id="state" aria-live="polite">等待操作</output>
+</section>
+<footer><strong id="count">模拟发送次数 0</strong><button id="reset">重置练习</button></footer>
+<ol id="history"></ol>
+<p>这里的按钮只更新当前页面。刷新即清空。请使用虚构内容。</p>
+</main>
+<script>
+const get=id=>document.getElementById(id);
+let sends=0;
+function record(label){
+  const text=get('message').value.trim();
+  const msg=label+' · '+(text||'空白');
+  get('state').textContent=msg;
+  const li=document.createElement('li');
+  li.textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false})+'  '+msg;
+  get('history').prepend(li);
+}
+get('save').onclick=()=>record('已保存草稿');
+get('send').onclick=()=>{
+  sends++;
+  get('count').textContent='模拟发送次数 '+sends;
+  get('count').setAttribute('data-bad','');
+  record('已模拟发送');
+};
+get('reset').onclick=()=>location.reload();
+</script>
+</html>

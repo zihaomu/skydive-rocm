@@ -1,0 +1,50 @@
+# Local configuration and credentials
+.env
+.env.*
+.ssh/
+.secrets/
+*.key
+*.pem
+*.pfx
+*.p12
+*.local.toml
+deskdive.toml
+id_ed25519*
+id_rsa*
+
+# Binaries and local model weights
+models/
+weights/
+bin/
+build/
+*.gguf
+*.safetensors
+*.bin
+*.onnx
+*.exe
+*.dll
+*.zip
+
+# Machine-specific test results, screen and audio captures
+logs/
+results/
+captures/
+recordings/
+*.log
+*.wav
+*.mp3
+*.mp4
+*.webm
+*.png
+*.jpg
+*.jpeg
+
+# Python, operating system and editors
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

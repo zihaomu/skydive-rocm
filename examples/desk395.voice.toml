@@ -1,0 +1,35 @@
+version = 1
+
+[providers.qwen4]
+kind = "openai-compat"
+endpoint = "http://127.0.0.1:18240/v1"
+model = "desk-qwen4"
+api_key_env = "DESK395_KEY"
+vision_max_edge = 1280
+thinking = false
+
+[providers.d1]
+kind = "llama.cpp"
+protocol = "systemone"
+endpoint = "http://127.0.0.1:18202/v1"
+model = "desk-d1"
+vision_max_edge = 768
+
+[providers.whisper]
+kind = "openai-transcribe"
+endpoint = "http://127.0.0.1:18100/v1"
+model = "whisper-1"
+
+[routing]
+brain = "qwen4"
+decide = "d1"
+verify = "d1"
+motor = "direct"
+speech = "whisper"
+
+[control]
+execution_mode = "dry_run"
+wake_enabled = false
+action_block_enabled = false
+pacing = "calm"
+model_timeout_secs = 90
