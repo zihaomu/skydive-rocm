@@ -1,54 +1,78 @@
 # skydive-rocm · 本地桌面助手实验
 
-默认分支 `rdna3.5` 面向 Ryzen AI Max+ 395 的 Radeon 8060S 核显。远端推理使用 Radeon PRO W7900（RDNA 3，gfx1100）。
+**方案 B 为 `rdna3.5` 默认配置**。在 Ryzen AI Max+ 395 的 Windows 11 桌面用中文指挥 DeskDive。核显 Radeon 8060S（gfx1151）在 WSL2 内通过 ROCm 运行 LiquidAI d1-2B，远端 Linux 服务器用一张 Radeon PRO W7900（gfx1100）运行 Qwen4。Windows 原生 Vulkan 为手动备选。
 
-在 Ryzen AI Max+ 395 上通过中文语音控制 Windows 桌面，用自己的 8 × Radeon PRO W7900 服务器做视觉推理。这个独立实验使用 DeskDive v0.4.1，目标是验证屏幕定位、键鼠操作、人工接管和中途改口。它与 OpenAI 的 Skydive 客户端相互独立。
+```text
+Windows 11 · Ryzen AI Max+ 395
+  DeskDive ── 127.0.0.1:18100 ── whisper.cpp（Windows CPU，可选）
+    │
+    ├── 127.0.0.1:18202 ── WSL2 Ubuntu · llama.cpp HIP · d1-2B Q8_0
+    │                       或 Windows · llama.cpp Vulkan · 同一端口
+    │
+    └── 127.0.0.1:18240 ── SSH 隧道 ── Linux W7900 · Qwen4-35B-A3B
+```
 
-**当前进度**　离线单元测试已通过。目标机器上的双模型联调、语音打断和操作延迟尚待实测。优先用一张 W7900 跑通单用户场景，395 直接连接 Qwen4，不引入语义路由服务。
+Windows 负责截图、执行、接管和语音起始检测。本地规则与操作系统优先判断，需要时由 d1 辅助判断指令是否面向助手、操作前后画面变化是否符合预期。Qwen4 直接接收截图和指令并返回工具调用。
 
-## 换电脑后从这里开始
+这个独立实验使用 DeskDive v0.4.1，与 OpenAI Skydive 客户端相互独立。首轮先测单屏、单用户、单卡。默认只预演，可选逐步确认。语音模式使用本地转写，暂不包含连续视频和双向音频流。打断后能否正确改写任务需单独验收。
 
-在 395 的 Windows 11 PowerShell 上使用自己的 GitHub 账号登录 GitHub CLI，已登录时跳过第一条。仓库为私有，令牌保留在本机凭据管理器中即可。两端都需要 Python 3.11 或更高版本，脚本仅依赖标准库。
+**已验证**　Windows 与 WSL2 的离线测试，以及 Windows 启动 WSL2、经 localhost 调用模拟 SystemOne 服务。**待验证**　395 真实核显推理、远端 W7900 联调、语音打断与操作延迟。
+
+## 1 · 在 395 上取代码
+
+请在 Windows 11 PowerShell 中操作，将仓库放在 Windows 本地磁盘。WSL 共享该目录，无需再次克隆或复制 GitHub 令牌。Windows、WSL 和 Linux 服务器均需 Python 3.11+，脚本只依赖标准库。
 
 ```powershell
 gh auth login --hostname github.com --web
 gh repo clone zihaomu/skydive-rocm
 Set-Location -LiteralPath .\skydive-rocm
 git branch --show-current
-py -3 -B -m unittest -v test_desk395
-py -3 desk395.py config --voice
+py -3 -B -m unittest -v
+wsl.exe --list --verbose
 ```
 
-1. 核对 [语音模式配置示例](examples/desk395.voice.toml)。脚本运行时临时生成配置，修改默认值请编辑 [desk395.py](desk395.py) 中的 `config()`。示例不包含密钥。
-2. 按下方准备步骤配置两台机器。Linux 服务器建议使用 Ubuntu 24.04 和与该系统匹配的 ROCm。先在 Windows 确认 SSH 主机指纹，设好别名 `w7900`。服务器只需要启动脚本，可以从 Windows 复制到自己新建的目录，无需在服务器上登录 GitHub。
-3. 按顺序启动服务器 Qwen4、395 上的 d1、可选的 Whisper。运行 `probe`、`doctor`，最后到 [离线练习页](practice.html) 试用逐步确认模式。练习页请从本地磁盘打开。
+已登录时跳过第一条。已有检出可在仓库中运行 `git switch rdna3.5` 和 `git pull --ff-only`。
 
-首次复制到服务器时可在 PowerShell 中执行以下命令。如果服务器已有同名目录，请先检查其内容，避免覆盖已有脚本。
+## 2 · 先单测本机 d1
+
+首次先完成 **[WSL2 ROCm 安装与 HIP 构建](docs/wsl2.md)**。下面的命令从 Windows PowerShell 执行。若发行版名为 `Ubuntu`，请给每条 `d1` 启动或检查命令加上 `--distro Ubuntu`，默认名称为 `Ubuntu-24.04`。
+
+```powershell
+py -3 desk395.py d1 --check
+py -3 desk395.py d1
+```
+
+第一条检查 WSL 的 `/dev/dxg` 和 Linux 版 `llama-server --list-devices`。第二条加载权重，请保持终端运行。检查日志中的 ROCm 设备、GPU 层卸载和视觉投影文件。等模型加载完成，在另一个 **Windows PowerShell** 中运行下列命令。此时无需 W7900、SSH、DeskDive 或麦克风。
+
+```powershell
+py -3 desk395.py probe-d1 --warmup --rounds 3 --save wsl-rocm
+```
+
+预热一轮后，测两句中文和两组前后画面各 3 轮，共 12 次判断。`--save` 是可选的人工标记，结果写入本机 `results/`，包含命中数、各次耗时和中位数，不含图片、指令或凭据。标记不会切换或自动识别后端。退出码 0 表示判断全部命中，2 表示至少一次判断未命中。启动、网络、协议错误另行报错。
+
+### 备选 · Windows 原生 Vulkan
+
+先在原 d1 终端按 Ctrl+C 停止服务。将 [Windows Vulkan x64 构建](https://github.com/ggml-org/llama.cpp/releases/tag/b13562) 解压后加入 Windows PATH，或向两条 `d1` 命令分别传入 `--server "D:\llama-vulkan\llama-server.exe"`。
+
+```powershell
+py -3 desk395.py d1 --backend vulkan --check
+py -3 desk395.py d1 --backend vulkan
+```
+
+另开 Windows 终端运行 `py -3 desk395.py probe-d1 --warmup --rounds 3 --save vulkan`。两条路径共用 [DeskDive 配置](examples/desk395.voice.toml) 和端口，不能同时启动。切回 ROCm 时，先停掉 Vulkan，再运行 `py -3 desk395.py d1`。找不到指定后端的 GPU 时启动器会报错，不会自动切换后端。多 GPU 可用 `--device ROCm0` 或 `--device Vulkan1` 明确选择，以实际枚举结果为准。
+
+## 3 · 准备远端 W7900
+
+Linux 服务器建议使用 Ubuntu 24.04 和匹配的 ROCm。先在 Windows 确认 SSH 主机指纹，设好别名 `w7900`。服务器只需启动脚本和 HIP 版 llama-server，无需 DeskDive 或 GitHub 令牌。仓库不含权重或二进制文件，首次通过 Hugging Face 获取权重或事先准备本地文件。
+
+首次复制到服务器时，在 PowerShell 中运行以下命令。若目录已存在，请先检查远端文件再决定如何更新。
 
 ```powershell
 ssh w7900 "python3 --version && mkdir -m 700 ~/skydive-rocm"
-if ($LASTEXITCODE -eq 0) { scp .\desk395.py w7900:skydive-rocm/desk395.py }
+if ($LASTEXITCODE -eq 0) { scp .\desk395.py .\scripts\build-hip.sh w7900:skydive-rocm/ }
 ```
 
-## 分工
-
-| 位置 | 组件 | 工作 |
-| --- | --- | --- |
-| 395 | DeskDive | 截图、执行、确认、键鼠接管、语音起始检测 |
-| 395 | whisper.cpp 多语种 small | 本地中文转写。启动时可选 |
-| 395 | LiquidAI d1-2B Q8_0 | 模糊语音指令判断，操作系统无法确认时辅助对比前后画面 |
-| W7900 一张卡 | Qwen4-35B-A3B UD-Q4_K_M | 接收截图和指令，返回下一步工具调用 |
-
-本包先走单用户、单屏和单卡。默认只预演。开启逐步确认后，观察并批准每次动作。语音模式只有语音输入，回复以文字和屏幕反馈为主。尚未实现连续桌面视频和双向音频流，也没有自动恢复被打断任务的保证。
-
-## 准备
-
-- 两台机器分别安装近期 [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) 的 `llama-server`，并加入 PATH。Linux 端需要含 Qwen4 多模态支持的 HIP 版本，W7900 的目标为 gfx1100。Windows 端建议先试 Vulkan 版本，d1 需要支持 SystemOne 的 b13377 或更新版本。用 `llama-server --list-devices` 和加载日志确认真实的 GPU 分配。仅有可执行文件并不能证明已启用加速。
-- Windows 安装 [DeskDive 0.4.1](https://github.com/lymvista/DeskDive/releases/tag/v0.4.1) 并加入 PATH。上游 Windows 版本尚未签名，按发布页核对 SHA256SUMS。关闭已运行的 DeskDive 进程。建议先用单屏 1920×1080，100% 缩放。
-- Windows 的 OpenSSH 客户端需已能使用密钥登录服务器，且已经核验主机指纹。下文用 `w7900` 代表已配置的 SSH 别名，可替换为实际别名或 `user@host`。SSH 登录用户应当与启动 Qwen4 的用户一致。
-- 两台机器各放一份 `desk395.py`。在文件所在目录执行命令。仓库不含权重或可执行程序。模型服务首次启动通过 Hugging Face 拉取权重，隔离网络可事先准备文件。推理时只连接这两台机器上的指定模型服务。
-
-## 启动
+W7900 使用支持 Qwen4 多模态的 HIP 构建。已有可用的 `llama-server` 可加入 PATH 或通过 `qwen --server /完整路径/llama-server` 指定。若要自行构建，请先安装 ROCm 开发包、Git、CMake、C++ 编译工具和 OpenSSL 开发库，进入远端目录后运行 `bash build-hip.sh gfx1100`，将脚本打印的完整路径传给 `--server`。WSL 核显与服务器的编译目标不同。
 
 ### Linux 服务器
 
@@ -66,15 +90,10 @@ python3 desk395.py qwen --gpu 0
 python3 desk395.py qwen --gpu 0 --model /models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --mmproj /models/mmproj-F16.gguf
 ```
 
-### Windows 终端一
+## 4 · Windows 前端与可选中文语音
 
-```powershell
-py -3 desk395.py d1
-```
-
-[d1-2B Q8_0](https://huggingface.co/LiquidAI/d1-2B-GGUF) 监听 127.0.0.1 的 18202 端口，使用 `/v1/systemone`。也可以用 `--model` 与 `--mmproj` 指定一对本地 d1 模型和投影文件。两个模型的视觉文件不能混用。脚本设置 `-b 8192 -ub 8192`，优先检查双图输入。若 Vulkan 报不支持的算子，可先用 CPU 版 llama-server 单独验证 d1 协议，记录实际后端。
-
-### Windows 终端二，可选中文语音
+- Windows 安装 [DeskDive 0.4.1](https://github.com/lymvista/DeskDive/releases/tag/v0.4.1) 并加入 PATH。上游 Windows 版本尚未签名，按发布页核对 SHA256SUMS。关闭已运行的 DeskDive 进程。建议先用单屏 1920×1080，100% 缩放。
+- Windows 的 OpenSSH 客户端需已能使用密钥登录服务器，且已经核验主机指纹。下文用 `w7900` 代表已配置的 SSH 别名，可替换为实际别名或 `user@host`。SSH 登录用户应当与启动 Qwen4 的用户一致。
 
 从 [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6) 获取含 whisper-server 的构建，并下载[多语种 ggml-small.bin](https://huggingface.co/ggerganov/whisper.cpp/tree/main)。将模型文件放在当前目录。
 
@@ -84,7 +103,9 @@ whisper-server -m .\ggml-small.bin --host 127.0.0.1 --port 18100 --inference-pat
 
 允许桌面应用使用麦克风。先用 CPU 转写以便单独衡量 d1 在核显上的耗时。没有语音需求时跳过这一步，并去掉后续的 `--voice`。
 
-### Windows 终端三
+### Windows 前端联调
+
+保持本地 d1 和远端 Qwen4 运行。语音模式还需启动上述 Windows Whisper。请从本地磁盘打开 [练习页](practice.html)。
 
 ```powershell
 py -3 desk395.py config --voice
@@ -130,4 +151,4 @@ py -3 desk395.py run w7900 --voice --confirm
 
 ## 离线测试
 
-执行 `py -3 -B -m unittest -v test_desk395` 可复跑离线单元测试。它们使用模拟响应，检查脚本逻辑。未在 395、W7900 和实际 DeskDive 进程上完成端到端测试。
+执行 `py -3 -B -m unittest -v` 或 `python3 -B -m unittest -v` 可复跑离线单元测试。它们使用模拟响应，检查脚本逻辑。未在 395、W7900 和实际 DeskDive 进程上完成端到端测试。

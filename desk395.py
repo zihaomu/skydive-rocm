@@ -1,7 +1,8 @@
-"""DeskDive v0.4.1 / Windows Ryzen AI Max+ 395 + Linux W7900. Python 3.11+."""
+"""Windows DeskDive + WSL2 ROCm d1 (optional native Vulkan) + Linux W7900 Qwen4."""
 import argparse
 import base64
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import http.client
 import json
 import os
@@ -83,22 +84,27 @@ def model_cmd(role, keyfile=None, model=None, mmproj=None):
 
 
 def serve(args):
-    keyfile = None
+    if args.action == "d1":
+        # The standalone Qwen4 server needs only desk395.py.
+        from d1_runtime import start
+        return start(args, model_cmd("d1", model=args.model, mmproj=args.mmproj), DPORT)
+    if not sys.platform.startswith("linux"):
+        raise ValueError("Start qwen on the Linux W7900 server.")
     env = os.environ.copy()
-    if args.action == "qwen":
-        if not sys.platform.startswith("linux"):
-            raise ValueError("Start qwen on the Linux W7900 server.")
-        env["HIP_VISIBLE_DEVICES"] = str(args.gpu)
-        os.umask(0o077)
-        keyfile = Path.home() / KEY
-        keyfile.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not keyfile.exists():
-            with keyfile.open("x", encoding="ascii") as file:
-                file.write(secrets.token_hex(32) + "\n")
-        if (keyfile.is_symlink() or not keyfile.is_file() or keyfile.stat().st_mode & 0o077
-                or not re.fullmatch(rb"[a-f0-9]{64}\n", keyfile.read_bytes())):
-            raise ValueError("Expected an owner-only key file at " + str(keyfile))
-    return subprocess.call(model_cmd(args.action, keyfile, args.model, args.mmproj), env=env)
+    env["HIP_VISIBLE_DEVICES"] = str(args.gpu)
+    os.umask(0o077)
+    keyfile = Path.home() / KEY
+    keyfile.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not keyfile.exists():
+        with keyfile.open("x", encoding="ascii") as file:
+            file.write(secrets.token_hex(32) + "\n")
+    if (keyfile.is_symlink() or not keyfile.is_file() or keyfile.stat().st_mode & 0o077
+            or not re.fullmatch(rb"[a-f0-9]{64}\n", keyfile.read_bytes())):
+        raise ValueError("Expected an owner-only key file at " + str(keyfile))
+    cmd = model_cmd("qwen", keyfile, args.model, args.mmproj)
+    if args.server:
+        cmd[0] = str(Path(args.server).expanduser())
+    return subprocess.call(cmd, env=env)
 
 
 def ssh_args(host):
@@ -191,6 +197,47 @@ def d1_probe():
         times[name].append(ms)
         print(f"d1 {name} expected={positive} p={prob:.3f} {ms:.0f} ms {'OK' if hit else 'MISS'}")
     return ok, times
+
+
+def check_d1():
+    try:
+        request(DPORT, "/health")
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise ValueError(
+            f"d1 not ready on {LOOP}:{DPORT} ({exc}). Check the d1 terminal and wait for loading. "
+            "For WSL2, compare /health inside Linux and Windows localhost forwarding."
+        ) from exc
+
+
+def local_probe(args):
+    """Exercise the same loopback address used by DeskDive, independently of SSH."""
+    check_d1()
+    if args.warmup:
+        print("Warm-up (excluded from scores and timings)")
+        d1_probe()
+    counts = 0
+    stats = {"command": [], "effect": []}
+    for _ in range(args.rounds):
+        hits, times = d1_probe()
+        counts += hits
+        for name, values in times.items():
+            stats[name].extend(values)
+    total = 4 * args.rounds
+    print(f"d1 {counts}/{total} on {LOOP}:{DPORT}")
+    for name, values in stats.items():
+        print(f"{name} n={len(values)} median={statistics.median(values):.1f} ms max={max(values):.1f} ms")
+    if args.save:
+        now = datetime.now(timezone.utc)
+        folder = Path("results")
+        folder.mkdir(exist_ok=True)
+        file = folder / f"d1-{args.save}-{now:%Y%m%dT%H%M%S%fZ}.json"
+        report = {"label": args.save, "utc": now.isoformat(), "warmup": args.warmup,
+                  "rounds": args.rounds, "correct": counts, "total": total,
+                  "latency_ms": stats, "median_ms": {k: statistics.median(v) for k, v in stats.items()}}
+        with file.open("x", encoding="utf-8") as out:
+            json.dump(report, out, indent=2, allow_nan=False)
+        print(f"Saved {file} (label supplied by user)")
+    return 0 if counts == total else 2
 
 
 def parse_point(raw):
@@ -290,15 +337,28 @@ def desktop(args, key):
         return subprocess.call(cmd, env=env)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     for name in ("qwen", "d1"):
         p = sub.add_parser(name)
+        p.add_argument("--server", help="Path to llama-server in the selected OS")
         p.add_argument("--model")
         p.add_argument("--mmproj")
         if name == "qwen":
             p.add_argument("--gpu", type=int, default=0, choices=range(8))
+        else:
+            p.add_argument("--backend", choices=("wsl-rocm", "vulkan"), default="wsl-rocm",
+                           help="WSL2 HIP (default) or native Windows Vulkan")
+            p.add_argument("--distro", help="Windows WSL distribution name (default Ubuntu-24.04)")
+            p.add_argument("--device", help="Exact llama.cpp device name, e.g. ROCm0 or Vulkan0")
+            p.add_argument("--check", action="store_true",
+                           help="Check GPU visibility without loading weights or starting the server")
+    p = sub.add_parser("probe-d1", help="Test local d1 only, without SSH, Qwen4, mic or screen capture")
+    p.add_argument("--rounds", type=int, choices=range(1, 21), default=1)
+    p.add_argument("--warmup", action="store_true", help="Run one unscored warm-up round")
+    p.add_argument("--save", choices=("wsl-rocm", "vulkan"), metavar="LABEL",
+                   help="Save measurements in results/ with user label wsl-rocm or vulkan")
     for name in ("config", "probe", "doctor", "run"):
         p = sub.add_parser(name)
         if name != "config":
@@ -308,17 +368,19 @@ def main():
             p.add_argument("--rounds", type=int, choices=range(1, 21), default=1)
         elif name != "doctor":
             p.add_argument("--confirm", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.action in ("qwen", "d1"):
         return serve(args)
     if args.action == "config":
         print(config(args.voice, args.confirm))
         return 0
+    if args.action == "probe-d1":
+        return local_probe(args)
+    check_d1()
     with tunnel(args.host) as key:
         raw, _ = request(QPORT, "/v1/models", key=key)
         if not any(m.get("id") == QALIAS for m in json.loads(raw)["data"]):
             raise ValueError("Unexpected Qwen4 model alias")
-        request(DPORT, "/health")
         if args.voice:
             request(ASR, "/health")
         if args.action == "probe":
