@@ -1,4 +1,6 @@
-# Skydive 395 · 本地桌面助手实验
+# skydive-rocm · 本地桌面助手实验
+
+默认分支 `rdna3.5` 面向 Ryzen AI Max+ 395 的 Radeon 8060S 核显。远端推理使用 Radeon PRO W7900（RDNA 3，gfx1100）。
 
 在 Ryzen AI Max+ 395 上通过中文语音控制 Windows 桌面，用自己的 8 × Radeon PRO W7900 服务器做视觉推理。这个独立实验使用 DeskDive v0.4.1，目标是验证屏幕定位、键鼠操作、人工接管和中途改口。它与 OpenAI 的 Skydive 客户端相互独立。
 
@@ -10,8 +12,9 @@
 
 ```powershell
 gh auth login --hostname github.com --web
-gh repo clone zihaomu/skydive-395
-Set-Location -LiteralPath .\skydive-395
+gh repo clone zihaomu/skydive-rocm
+Set-Location -LiteralPath .\skydive-rocm
+git branch --show-current
 py -3 -B -m unittest -v test_desk395
 py -3 desk395.py config --voice
 ```
@@ -23,8 +26,8 @@ py -3 desk395.py config --voice
 首次复制到服务器时可在 PowerShell 中执行以下命令。如果服务器已有同名目录，请先检查其内容，避免覆盖已有脚本。
 
 ```powershell
-ssh w7900 "python3 --version && mkdir -m 700 ~/skydive-395"
-if ($LASTEXITCODE -eq 0) { scp .\desk395.py w7900:skydive-395/desk395.py }
+ssh w7900 "python3 --version && mkdir -m 700 ~/skydive-rocm"
+if ($LASTEXITCODE -eq 0) { scp .\desk395.py w7900:skydive-rocm/desk395.py }
 ```
 
 ## 分工
@@ -49,7 +52,7 @@ if ($LASTEXITCODE -eq 0) { scp .\desk395.py w7900:skydive-395/desk395.py }
 
 ### Linux 服务器
 
-在服务器的 `~/skydive-395` 目录中运行。
+在服务器的 `~/skydive-rocm` 目录中运行。
 
 ```bash
 python3 desk395.py qwen --gpu 0
